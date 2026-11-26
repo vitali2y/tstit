@@ -3,6 +3,7 @@ use log::{error, info};
 use std::{fs, io, path::PathBuf, process};
 
 mod engine;
+mod executor;
 mod plan;
 
 use engine::TestEngine;
@@ -15,7 +16,7 @@ struct Args {
     /// path(s) to testplan TOML files or directories containing testplans
     paths: Vec<PathBuf>,
 
-    #[argh(switch, short = 'v')]
+    #[argh(switch)]
     /// enable verbose output
     verbose: bool,
     #[argh(switch, short = 'V', long = "version")]
@@ -86,6 +87,11 @@ fn main() -> Result<(), io::Error> {
         "test execution completed, success: {}, failed: {}",
         success_count, fail_count
     );
+
+    // if !args.verbose {
+    //     println!("running {} testplan(s)...", testplans.len());
+    // }
+
     Ok(())
 }
 

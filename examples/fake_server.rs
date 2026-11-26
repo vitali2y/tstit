@@ -13,19 +13,45 @@ use warp::{Filter, Rejection, Reply, http::StatusCode, reject, reply};
 
 type Db = Arc<Mutex<HashMap<usize, serde_json::Value>>>;
 
+// #[derive(Deserialize, Serialize, Debug)]
+// struct Response {
+//     code: usize,
+//     data: serde_json::Value,
+// }
+
+// impl Response {
+//     fn new(data: serde_json::Value) -> Self {
+//         Self { code: 0, data }
+//     }
+
+//     fn with_status(self, status: StatusCode) -> impl Reply {
+//         reply::with_status(reply::json(&self), status)
+//     }
+// }
+
 #[derive(Deserialize, Serialize, Debug)]
+#[cfg_attr(feature = "raw", derive(Default))]
 struct Response {
-    code: usize,
+    #[cfg(feature = "raw")]
+    code: Option<usize>,
     data: serde_json::Value,
 }
 
 impl Response {
     fn new(data: serde_json::Value) -> Self {
-        Self { code: 0, data }
+        Self {
+            code: Some(0),
+            data,
+        }
     }
 
     fn with_status(self, status: StatusCode) -> impl Reply {
         reply::with_status(reply::json(&self), status)
+    }
+
+    #[cfg(feature = "raw")]
+    fn raw(data: serde_json::Value) -> Self {
+        Self { code: None, data }
     }
 }
 
@@ -196,9 +222,37 @@ async fn handle_rejection(err: Rejection) -> Result<impl Reply, Infallible> {
         (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR")
     };
 
-    Ok(Response {
-        code: code.as_u16() as usize,
-        data: json!(message),
+    //     Ok(Response {
+    //         code: code.as_u16() as usize,
+    //         data: json!(message),
+    //     }
+    //     .with_status(code))
+    // }
+
+    #[cfg(feature = "code_data")]
+    {
+        Ok(Response {
+            code: Some(code.as_u16() as usize),
+            data: json!(message),
+        }
+        .with_status(code))
     }
-    .with_status(code))
+    #[cfg(feature = "raw")]
+    {
+        Ok(reply::with_status(reply::json(&json!(message)), code))
+    }
 }
+
+//     #[cfg(feature = "code_data")]
+//     {
+//         Ok(Response {
+//             code: code.as_u16() as usize,
+//             data: json!(message),
+//         }
+//         .with_status(code))
+//     }
+//     #[cfg(feature = "raw")]
+//     {
+//         Ok(reply::with_status(reply::json(&json!(message)), code))
+//     }
+// }

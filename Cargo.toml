@@ -1,20 +1,28 @@
 [package]
 name = "tstit"
 description = "Test It. REST It."
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 
 [dependencies]
 argh = "0.1"
-toml = "0.8"
-pretty_env_logger = "0.5"
+toml = "1.2"
+pretty_env_logger = "0.6"
 log = "0.4"
 serde = { version="1.0", features=['derive'] }
 serde_derive = "1.0"
 serde_json = "1.0"
 thiserror = "2.0"
-regex = "1.11"
+regex = "1.13"
 
-# for examples
-tokio = { version = "1.44", features = ["time", "macros", "rt-multi-thread"] }
-warp = "0.3"
+# for examples and features
+tokio = { version = "1.54", features = ["time", "macros", "rt-multi-thread"] }
+# warp = "0.3"
+warp = { version = "0.4", optional = true }
+
+[features]
+default = ["raw"]
+code_data = ["dep:warp"]
+raw = ["dep:warp"]
+# code_data = []
+# raw = []

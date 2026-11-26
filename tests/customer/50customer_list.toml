@@ -1,0 +1,16 @@
+[in]
+url = "/v1/customer"
+
+[out.expect]
+# for raw feature (direct array)
+"[0].firstname" = "John1"
+"[0].lastname" = "Dow1"
+"[1].firstname" = "John4"
+
+# for code_data feature
+# code = "0"
+# "data[0].firstname" = "John1"
+# "data[0].lastname" = "Dow1"
+# "data[1].firstname" = "John4"
+
+# code = "0"

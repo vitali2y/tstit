@@ -2,7 +2,7 @@
 url = "/v1/customer/$TSTIT_ID"
 
 [out.expect]
-code = "0"
+# code = "0"
 firstname = "John"
 lastname = "Dow"
 phone = "9365200167"

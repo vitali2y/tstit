@@ -8,6 +8,7 @@ use std::{
     process::{Command, Output},
 };
 
+use crate::executor;
 use crate::plan::TestPlan;
 
 #[derive(Debug, thiserror::Error)]
@@ -40,19 +41,31 @@ impl TestEngine {
         }
     }
 
+    // pub fn execute(&mut self) -> Result<(), Box<dyn Error>> {
+    //     let executor = self.plan.plan.executor.as_str();
+    //     debug!("using {executor} executor");
+
+    //     let output = match executor {
+    //         "curl" | "" => self.execute_curl()?,
+    //         _ => {
+    //             return Err(Box::new(EngineError::ExecutionFailed(format!(
+    //                 "unsupported {executor} executor"
+    //             ))));
+    //         }
+    //     };
+
+    //     let response = String::from_utf8(output.stdout.clone())?;
+    //     debug!("raw response: {}", response);
+    //     let json: Value = serde_json::from_str(&response)?;
+
+    //     self.validate_command_output(&output)?;
+    //     self.validate_output(&json)?;
+    //     self.assign_output(&json)?;
+    //     Ok(())
+    // }
+
     pub fn execute(&mut self) -> Result<(), Box<dyn Error>> {
-        let executor = self.plan.plan.executor.as_str();
-        debug!("using {executor} executor");
-
-        let output = match executor {
-            "curl" | "" => self.execute_curl()?,
-            _ => {
-                return Err(Box::new(EngineError::ExecutionFailed(format!(
-                    "unsupported {executor} executor"
-                ))));
-            }
-        };
-
+        let output = executor::execute(&self.plan)?;
         let response = String::from_utf8(output.stdout.clone())?;
         debug!("raw response: {}", response);
         let json: Value = serde_json::from_str(&response)?;
@@ -63,46 +76,46 @@ impl TestEngine {
         Ok(())
     }
 
-    fn execute_curl(&self) -> Result<Output, Box<dyn Error>> {
-        let mut cmd = Command::new(self.plan.plan.executor.clone());
-        let mut cmd = cmd
-            .arg("-sS")
-            .arg("-X")
-            .arg(self.plan.input.method.as_deref().unwrap_or_default())
-            .arg("-d")
-            .arg(self.substitute_env_vars(self.plan.input.json.as_deref().unwrap_or(""))?)
-            .arg("-H")
-            .arg("Content-Type:application/json");
+    // fn execute_curl(&self) -> Result<Output, Box<dyn Error>> {
+    //     let mut cmd = Command::new(self.plan.plan.executor.clone());
+    //     let mut cmd = cmd
+    //         .arg("-sS")
+    //         .arg("-X")
+    //         .arg(self.plan.input.method.as_deref().unwrap_or_default())
+    //         .arg("-d")
+    //         .arg(self.substitute_env_vars(self.plan.input.json.as_deref().unwrap_or(""))?)
+    //         .arg("-H")
+    //         .arg("Content-Type:application/json");
 
-        cmd = if let Ok(token) = env::var("TSTIT_TKN") {
-            cmd.arg("-H").arg(format!("Authorization:{}", token))
-        } else {
-            cmd
-        };
+    //     cmd = if let Ok(token) = env::var("TSTIT_TKN") {
+    //         cmd.arg("-H").arg(format!("Authorization:{}", token))
+    //     } else {
+    //         cmd
+    //     };
 
-        let url = format!(
-            "{}{}",
-            env::var("TSTIT_URL").map_err(|_| "TSTIT_URL env var is not set!")?,
-            self.substitute_env_vars(&self.plan.input.url)?
-        );
-        let cmd = cmd.arg(url);
+    //     let url = format!(
+    //         "{}{}",
+    //         env::var("TSTIT_URL").map_err(|_| "TSTIT_URL env var is not set!")?,
+    //         self.substitute_env_vars(&self.plan.input.url)?
+    //     );
+    //     let cmd = cmd.arg(url);
 
-        debug!("executing command: {:?}", cmd);
-        let output = cmd.output()?;
-        debug!("output: {output:?}");
+    //     debug!("executing command: {:?}", cmd);
+    //     let output = cmd.output()?;
+    //     debug!("output: {output:?}");
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            error!("command failed: {}", stderr);
-            return Err(Box::new(EngineError::ExecutionFailed(format!(
-                "command failed with status: {}",
-                output.status
-            ))));
-        }
+    //     if !output.status.success() {
+    //         let stderr = String::from_utf8_lossy(&output.stderr);
+    //         error!("command failed: {}", stderr);
+    //         return Err(Box::new(EngineError::ExecutionFailed(format!(
+    //             "command failed with status: {}",
+    //             output.status
+    //         ))));
+    //     }
 
-        debug!("command completed with: {}", output.status);
-        Ok(output)
-    }
+    //     debug!("command completed with: {}", output.status);
+    //     Ok(output)
+    // }
 
     fn validate_command_output(&self, output: &Output) -> Result<(), Box<dyn Error>> {
         if output.stdout.is_empty() {
@@ -114,81 +127,149 @@ impl TestEngine {
     }
 
     fn validate_output(&self, json: &Value) -> Result<(), Box<dyn Error>> {
-        // validating the mandatory code field
-        match json.get("code").and_then(Value::as_i64) {
-            Some(0) => {}
-            Some(code) => {
-                let error_msg = json
-                    .get("data")
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|| "unknown error".to_string());
-                return Err(Box::new(EngineError::ApiError(code, error_msg)));
-            }
-            None => {
-                return Err(Box::new(EngineError::MissingField(
-                    "required field 'code' is missing".to_string(),
-                )));
-            }
-        }
-
-        // special handling for direct data field validation (PATCH case)
-        if let Some(expected_data) = self.plan.output.expect.get("data") {
-            match json.get("data") {
-                Some(actual_data) => {
-                    let expected_data_substituted = self.substitute_env_vars(expected_data)?;
-                    if !self.compare_values(actual_data, &expected_data_substituted)? {
-                        return Err(Box::new(EngineError::FieldMismatch(format!(
-                            "'data' field expected '{}', but got '{}'",
-                            expected_data_substituted, actual_data
-                        ))));
-                    }
-                    if self.plan.output.expect.len() == 1 {
-                        info!("validation successful");
-                        return Ok(());
-                    }
+        // Handle code validation for code_data feature
+        #[cfg(feature = "code_data")]
+        {
+            match json.get("code").and_then(Value::as_i64) {
+                Some(0) => {}
+                Some(code) => {
+                    let error_msg = json
+                        .get("data")
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "unknown error".to_string());
+                    return Err(Box::new(EngineError::ApiError(code, error_msg)));
                 }
                 None => {
                     return Err(Box::new(EngineError::MissingField(
-                        "required field 'data' is missing".to_string(),
+                        "required field 'code' is missing".to_string(),
                     )));
                 }
             }
         }
 
-        // validating other fields (GET case)
-        let validation_target = match json.get("data") {
-            Some(Value::Object(obj)) => obj,
-            Some(_) => json.as_object().unwrap(),
-            None => json.as_object().unwrap(),
+        // Determine the validation root based on feature
+        let validation_root = match json {
+            #[cfg(feature = "code_data")]
+            Value::Object(_) => json.get("data").unwrap_or(json),
+            #[cfg(feature = "raw")]
+            _ => json,
         };
 
+        // Support array indexing in field paths
         for (key, expected_value) in &self.plan.output.expect {
-            if key == "code" || key == "data" {
+            // Skip code field for raw feature
+            #[cfg(feature = "raw")]
+            if key == "code" {
                 continue;
             }
 
-            match validation_target.get(key) {
-                Some(value) => {
-                    let expected_value_substituted = self.substitute_env_vars(expected_value)?;
-                    if !self.compare_values(value, &expected_value_substituted)? {
-                        return Err(Box::new(EngineError::FieldMismatch(format!(
-                            "field '{}' expected '{}' but got '{}'",
-                            key, expected_value_substituted, value
-                        ))));
+            let path_segments: Vec<&str> = key.split('.').collect();
+            let mut current_value = validation_root;
+
+            // Navigate through the path (supports array indices)
+            for segment in path_segments {
+                current_value = match segment.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    Some(index) => {
+                        let idx = index.parse::<usize>()?;
+                        current_value.get(idx).ok_or_else(|| {
+                            EngineError::MissingField(format!("array index {} not found", idx))
+                        })?
                     }
-                }
-                None => {
-                    return Err(Box::new(EngineError::MissingField(format!(
-                        "required field '{}' is missing",
-                        key
-                    ))));
-                }
+                    None => current_value.get(segment).ok_or_else(|| {
+                        EngineError::MissingField(format!("field '{}' not found", segment))
+                    })?,
+                };
+            }
+
+            let expected_value_substituted = self.substitute_env_vars(expected_value)?;
+            if !self.compare_values(current_value, &expected_value_substituted)? {
+                return Err(Box::new(EngineError::FieldMismatch(format!(
+                    "field '{}' expected '{}' but got '{}'",
+                    key, expected_value_substituted, current_value
+                ))));
             }
         }
 
         info!("validation successful");
         Ok(())
     }
+
+    // fn validate_output(&self, json: &Value) -> Result<(), Box<dyn Error>> {
+    //     // validating the mandatory code field
+    //     match json.get("code").and_then(Value::as_i64) {
+    //         Some(0) => {}
+    //         Some(code) => {
+    //             let error_msg = json
+    //                 .get("data")
+    //                 .map(|v| v.to_string())
+    //                 .unwrap_or_else(|| "unknown error".to_string());
+    //             return Err(Box::new(EngineError::ApiError(code, error_msg)));
+    //         }
+    //         None => {
+    //             return Err(Box::new(EngineError::MissingField(
+    //                 "required field 'code' is missing".to_string(),
+    //             )));
+    //         }
+    //     }
+
+    //     // special handling for direct data field validation (PATCH case)
+    //     if let Some(expected_data) = self.plan.output.expect.get("data") {
+    //         match json.get("data") {
+    //             Some(actual_data) => {
+    //                 let expected_data_substituted = self.substitute_env_vars(expected_data)?;
+    //                 if !self.compare_values(actual_data, &expected_data_substituted)? {
+    //                     return Err(Box::new(EngineError::FieldMismatch(format!(
+    //                         "'data' field expected '{}', but got '{}'",
+    //                         expected_data_substituted, actual_data
+    //                     ))));
+    //                 }
+    //                 if self.plan.output.expect.len() == 1 {
+    //                     info!("validation successful");
+    //                     return Ok(());
+    //                 }
+    //             }
+    //             None => {
+    //                 return Err(Box::new(EngineError::MissingField(
+    //                     "required field 'data' is missing".to_string(),
+    //                 )));
+    //             }
+    //         }
+    //     }
+
+    //     // validating other fields (GET case)
+    //     let validation_target = match json.get("data") {
+    //         Some(Value::Object(obj)) => obj,
+    //         Some(_) => json.as_object().unwrap(),
+    //         None => json.as_object().unwrap(),
+    //     };
+
+    //     for (key, expected_value) in &self.plan.output.expect {
+    //         if key == "code" || key == "data" {
+    //             continue;
+    //         }
+
+    //         match validation_target.get(key) {
+    //             Some(value) => {
+    //                 let expected_value_substituted = self.substitute_env_vars(expected_value)?;
+    //                 if !self.compare_values(value, &expected_value_substituted)? {
+    //                     return Err(Box::new(EngineError::FieldMismatch(format!(
+    //                         "field '{}' expected '{}' but got '{}'",
+    //                         key, expected_value_substituted, value
+    //                     ))));
+    //                 }
+    //             }
+    //             None => {
+    //                 return Err(Box::new(EngineError::MissingField(format!(
+    //                     "required field '{}' is missing",
+    //                     key
+    //                 ))));
+    //             }
+    //         }
+    //     }
+
+    //     info!("validation successful");
+    //     Ok(())
+    // }
 
     fn compare_values(&self, value: &Value, expected: &str) -> Result<bool, Box<dyn Error>> {
         debug!("compare_values: {value} and \"{expected}\"");
